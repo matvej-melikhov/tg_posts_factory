@@ -1,0 +1,9 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+      - ./references.md:/app/references.md:ro
+      - ./config/sources.yaml:/app/config/sources.yaml:ro
