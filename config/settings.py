@@ -11,7 +11,7 @@ class Settings(BaseSettings):
 
     # OpenRouter
     openrouter_api_key: str
-    openrouter_model: str = "deepseek/deepseek-chat"
+    openrouter_model: str = "qwen/qwen3-235b-a22b-2507"
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
 
     # Telethon
@@ -21,7 +21,9 @@ class Settings(BaseSettings):
 
     # Pipeline settings
     schedule_hours: int = Field(default=6)
-    top_posts_count: int = Field(default=5)
+    top_posts_percent: int = Field(default=20)
+    top_posts_min: int = Field(default=10)
+    top_posts_max: int = Field(default=50)
     posts_lookback_hours: int = Field(default=24)
 
     # Paths

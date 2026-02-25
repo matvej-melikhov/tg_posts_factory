@@ -1,3 +1,4 @@
+import json
 import logging
 from pathlib import Path
 
@@ -7,21 +8,32 @@ from parsers.models import Post
 
 logger = logging.getLogger(__name__)
 
-GENERATE_PROMPT = """Ты — контент-менеджер Telegram-канала об ML и AI.
+SUMMARY_PROMPT = """Тебе дан список постов/новостей. Для каждого поста напиши краткое саммари
+в 1-2 предложения на русском языке. Саммари должно передать суть поста и заинтересовать читателя.
 
-Ниже — примеры постов автора (его стиль, тон, подача):
+Верни ТОЛЬКО JSON-объект в формате {{"id": "саммари"}}, без пояснений.
+
+Посты:
+{posts_text}"""
+
+GENERATE_PROMPT = """Ты — автор Telegram-канала об AI и ML.
+
+Ниже — примеры твоих постов (стиль, тон, подача):
 ---
 {references}
 ---
 
-Теперь напиши пост для Telegram-канала на основе следующей новости.
-Требования:
-- Строго на русском языке
-- Лаконично, без воды и шаблонных фраз
-- Сохрани характерный стиль автора из примеров
-- Длина: 100–250 слов
+Перефразируй новость ниже в пост для Telegram-канала. Требования:
+- На русском языке
+- Полностью сохрани исходный смысл и все ключевые факты — ничего не выдумывай
+- Если оригинал на русском — особенно внимательно сохраняй смысл при перефразировании
+- Стиль: в меру формальный, в меру разговорный (как в примерах выше)
+- Можешь использовать эмодзи, если это уместно, но не перебарщивай
+- Чёткая структура: абзацы, пункты списков если нужно
+- Длина: 100–300 слов
 - Без хэштегов
-- В конце добавь ссылку: {url}
+- Все ссылки оформляй в HTML-формате: <a href="URL">текст ссылки</a>
+- В конце добавь ссылку на источник: <a href="{url}">Источник</a>
 
 Новость:
 Заголовок: {title}
@@ -37,13 +49,66 @@ def load_references(path: str) -> str:
     if _references_cache is None:
         try:
             content = Path(path).read_text(encoding="utf-8")
-            # Remove comment lines and metadata
             lines = [l for l in content.splitlines() if not l.strip().startswith("<!--")]
             _references_cache = "\n".join(lines).strip()
         except FileNotFoundError:
             logger.warning(f"references.md not found at {path}")
             _references_cache = ""
     return _references_cache
+
+
+async def _call_llm(prompt: str, api_key: str, model: str, base_url: str, temperature: float = 0.7, timeout: int = 120) -> str:
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.post(
+            f"{base_url}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": temperature,
+            },
+        )
+        response.raise_for_status()
+        data = response.json()
+    return data["choices"][0]["message"]["content"].strip()
+
+
+async def generate_summaries(
+    posts: list[Post],
+    api_key: str,
+    model: str,
+    base_url: str,
+) -> dict[str, str]:
+    posts_text = "\n\n".join(
+        f'ID: {p.id}\nЗаголовок: {p.title}\nТекст: {p.text[:300]}'
+        for p in posts
+    )
+
+    prompt = SUMMARY_PROMPT.format(posts_text=posts_text)
+
+    try:
+        content = await _call_llm(prompt, api_key, model, base_url, temperature=0.4)
+
+        start = content.find("{")
+        end = content.rfind("}") + 1
+        if start == -1 or end == 0:
+            logger.warning("Summaries: could not parse JSON response")
+            return {p.id: p.title for p in posts}
+
+        summaries = json.loads(content[start:end])
+        # Ensure all posts have a summary
+        for p in posts:
+            if p.id not in summaries:
+                summaries[p.id] = p.title
+
+        return summaries
+
+    except Exception as e:
+        logger.error(f"Summaries error: {e}")
+        return {p.id: p.title for p in posts}
 
 
 async def generate_preset(
@@ -58,30 +123,12 @@ async def generate_preset(
     prompt = GENERATE_PROMPT.format(
         references=references or "(примеры не указаны)",
         title=post.title,
-        text=post.text[:600],
+        text=post.text[:1000],
         url=post.url,
     )
 
     try:
-        async with httpx.AsyncClient(timeout=90) as client:
-            response = await client.post(
-                f"{base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.7,
-                },
-            )
-            response.raise_for_status()
-            data = response.json()
-
-        return data["choices"][0]["message"]["content"].strip()
-
+        return await _call_llm(prompt, api_key, model, base_url, temperature=0.7)
     except Exception as e:
         logger.error(f"Generator error for [{post.title}]: {e}")
-        # Fallback: return raw info
-        return f"📌 {post.title}\n\n{post.text[:300]}...\n\n{post.url}"
+        return f'📌 {post.title}\n\n{post.text[:300]}...\n\n<a href="{post.url}">Источник</a>'

@@ -7,10 +7,21 @@ from parsers.models import Post
 
 logger = logging.getLogger(__name__)
 
-RANK_PROMPT = """Ты — эксперт в области машинного обучения. Тебе дан список постов/новостей.
-Выбери {top_n} самых интересных и важных для ML-аудитории (новые модели, прорывные исследования, важные релизы, практические инсайты).
+RANK_PROMPT = """Ты — редактор Telegram-канала об AI/ML. Тебе дан список постов/новостей.
+Выбери {top_n} самых интересных из них по следующим приоритетам:
 
-Верни ТОЛЬКО JSON-массив с ID выбранных постов, без пояснений. Пример: ["id1", "id2", "id3"]
+ПРИОРИТЕТ 1 (высший): NLP и LLM — новые модели, бенчмарки, интересные выводы об LLM,
+популярные/понятные темы (например, выход новой крутой LLM, исследования о способностях
+или ограничениях LLM, практические инструменты на базе LLM). Это самое важное.
+
+ПРИОРИТЕТ 2: Общие темы ML и Data Science — аналитика, MLOps, рекомендательные системы,
+NER, генеративные модели, новости индустрии. НО НЕ Computer Vision — CV-темы не интересны.
+
+ПРИОРИТЕТ 3 (редко): Научные статьи — только если исследование действительно революционное
+и его можно объяснить простым языком. Обычные академические работы пропускай.
+
+Верни ТОЛЬКО JSON-массив с ID выбранных постов в порядке от самого интересного к наименее
+интересному, без пояснений. Пример: ["id1", "id2", "id3"]
 
 Список постов:
 {posts_text}"""
@@ -34,7 +45,7 @@ async def rank_posts(
     prompt = RANK_PROMPT.format(top_n=top_n, posts_text=posts_text)
 
     try:
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with httpx.AsyncClient(timeout=120) as client:
             response = await client.post(
                 f"{base_url}/chat/completions",
                 headers={
@@ -52,7 +63,6 @@ async def rank_posts(
 
         content = data["choices"][0]["message"]["content"].strip()
 
-        # Extract JSON array from response
         start = content.find("[")
         end = content.rfind("]") + 1
         if start == -1 or end == 0:

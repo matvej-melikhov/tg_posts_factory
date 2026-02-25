@@ -1,10 +1,12 @@
 import logging
 
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, Message
 
+from ai.generator import generate_preset
 from bot.sender import run_pipeline
+from bot.state import get_post, get_tg_client
 from config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -31,7 +33,7 @@ async def cmd_status(message: Message) -> None:
         return
     await message.answer(
         f"Расписание: каждые {settings.schedule_hours} ч.\n"
-        f"Топ постов: {settings.top_posts_count}\n"
+        f"Отбор: {settings.top_posts_percent}% ({settings.top_posts_min}–{settings.top_posts_max})\n"
         f"Окно: последние {settings.posts_lookback_hours} ч.\n"
         f"Модель: {settings.openrouter_model}"
     )
@@ -51,23 +53,55 @@ async def cmd_run(message: Message) -> None:
     await message.answer("Запускаю сбор новостей...")
 
     try:
-        from bot.main import get_tg_client
         count = await run_pipeline(
             bot=message.bot,
             owner_chat_id=settings.owner_chat_id,
             sources_path=settings.sources_path,
-            references_path=settings.references_path,
             api_key=settings.openrouter_api_key,
             model=settings.openrouter_model,
             base_url=settings.openrouter_base_url,
-            top_n=settings.top_posts_count,
+            top_percent=settings.top_posts_percent,
+            top_min=settings.top_posts_min,
+            top_max=settings.top_posts_max,
             lookback_hours=settings.posts_lookback_hours,
             tg_client=get_tg_client(),
         )
         if count:
-            await message.answer(f"Готово! Отправил {count} пресетов.")
+            await message.answer(f"Готово! Отправил {count} саммари.")
     except Exception as e:
         logger.exception("Pipeline error")
         await message.answer(f"Ошибка: {e}")
     finally:
         _pipeline_running = False
+
+
+@router.callback_query(F.data.startswith("full:"))
+async def cb_full_preset(callback: CallbackQuery) -> None:
+    if callback.from_user and callback.from_user.id != settings.owner_chat_id:
+        await callback.answer("Нет доступа")
+        return
+
+    post_id = callback.data[5:]  # strip "full:"
+    post = get_post(post_id)
+
+    if not post:
+        await callback.answer("Пост не найден (возможно, бот перезапускался)")
+        return
+
+    await callback.answer("Генерирую полный пресет...")
+
+    try:
+        preset = await generate_preset(
+            post=post,
+            references_path=settings.references_path,
+            api_key=settings.openrouter_api_key,
+            model=settings.openrouter_model,
+            base_url=settings.openrouter_base_url,
+        )
+        await callback.message.answer(
+            preset,
+            disable_web_page_preview=True,
+        )
+    except Exception as e:
+        logger.exception("Full preset generation error")
+        await callback.message.answer(f"Ошибка генерации: {e}")

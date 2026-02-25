@@ -3,16 +3,17 @@ import logging
 from typing import TYPE_CHECKING
 
 import yaml
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from ai.generator import generate_preset
+from ai.generator import generate_summaries
 from ai.ranker import rank_posts
+from bot.state import clear_posts, store_post
 from db.storage import mark_seen_batch
 from parsers.nitter import fetch_nitter
 from parsers.rss import fetch_rss
 
 if TYPE_CHECKING:
     from aiogram import Bot
-    from telethon import TelegramClient
 
 logger = logging.getLogger(__name__)
 
@@ -57,15 +58,23 @@ async def collect_all_posts(sources: dict, lookback_hours: int, tg_client=None) 
     return all_posts
 
 
+def compute_top_n(total: int, percent: int, min_n: int, max_n: int) -> int:
+    if total <= min_n:
+        return total
+    n = total * percent // 100
+    return max(min_n, min(max_n, n))
+
+
 async def run_pipeline(
     bot: "Bot",
     owner_chat_id: int,
     sources_path: str,
-    references_path: str,
     api_key: str,
     model: str,
     base_url: str,
-    top_n: int,
+    top_percent: int,
+    top_min: int,
+    top_max: int,
     lookback_hours: int,
     tg_client=None,
 ) -> int:
@@ -73,25 +82,46 @@ async def run_pipeline(
     all_posts = await collect_all_posts(sources, lookback_hours, tg_client)
 
     if not all_posts:
-        await bot.send_message(owner_chat_id, "Нет новых постов за последние {} ч.".format(lookback_hours))
+        await bot.send_message(owner_chat_id, f"Нет новых постов за последние {lookback_hours} ч.")
         return 0
 
     logger.info(f"Collected {len(all_posts)} new posts total")
 
+    top_n = compute_top_n(len(all_posts), top_percent, top_min, top_max)
     top_posts = await rank_posts(all_posts, top_n, api_key, model, base_url)
 
-    # Mark all collected posts as seen (not just top-5) to avoid reprocessing
+    # Mark ALL collected posts as seen (not just selected)
     await mark_seen_batch([(p.id, p.source) for p in all_posts])
+
+    # Store selected posts for callback access
+    clear_posts()
+    for p in top_posts:
+        store_post(p)
+
+    # Generate summaries in batch
+    summaries = await generate_summaries(top_posts, api_key, model, base_url)
 
     await bot.send_message(
         owner_chat_id,
-        f"Топ-{len(top_posts)} из {len(all_posts)} постов:"
+        f"Отобрано {len(top_posts)} из {len(all_posts)} постов:",
     )
 
     for i, post in enumerate(top_posts, 1):
-        preset = await generate_preset(post, references_path, api_key, model, base_url)
-        header = f"[{i}/{len(top_posts)}] • {post.source}"
-        await bot.send_message(owner_chat_id, f"{header}\n\n{preset}")
-        await asyncio.sleep(0.5)
+        summary = summaries.get(post.id, post.title)
+        text = (
+            f"[{i}/{len(top_posts)}] • {post.source}\n\n"
+            f"{summary}\n\n"
+            f'<a href="{post.url}">Источник</a>'
+        )
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📝 Полностью", callback_data=f"full:{post.id}")]
+        ])
+        await bot.send_message(
+            owner_chat_id,
+            text,
+            reply_markup=keyboard,
+            disable_web_page_preview=True,
+        )
+        await asyncio.sleep(0.3)
 
     return len(top_posts)
