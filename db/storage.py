@@ -21,6 +21,15 @@ async def init_db() -> None:
                 seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS feedback (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                post_title TEXT NOT NULL,
+                post_source TEXT NOT NULL,
+                reaction TEXT NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         await db.commit()
 
 
@@ -52,10 +61,35 @@ async def mark_seen_batch(posts: list[tuple[str, str]]) -> None:
         await db.commit()
 
 
+async def save_feedback(post_title: str, post_source: str, reaction: str) -> None:
+    """Save like/dislike feedback. reaction = 'like' or 'dislike'."""
+    async with aiosqlite.connect(_db_path) as db:
+        await db.execute(
+            "INSERT INTO feedback (post_title, post_source, reaction, created_at) VALUES (?, ?, ?, ?)",
+            (post_title, post_source, reaction, datetime.now(timezone.utc).isoformat()),
+        )
+        await db.commit()
+
+
+async def get_recent_feedback(limit: int = 50) -> list[dict]:
+    """Get recent feedback for ranker prompt."""
+    async with aiosqlite.connect(_db_path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT post_title, post_source, reaction FROM feedback ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+            return [{"title": r["post_title"], "source": r["post_source"], "reaction": r["reaction"]} for r in rows]
+
+
 async def cleanup_old(days: int = 30) -> None:
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     async with aiosqlite.connect(_db_path) as db:
         await db.execute(
             "DELETE FROM seen_posts WHERE seen_at < ?", (cutoff,)
+        )
+        await db.execute(
+            "DELETE FROM feedback WHERE created_at < ?", (cutoff,)
         )
         await db.commit()

@@ -1,14 +1,23 @@
 import logging
+import os
+import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from telethon import TelegramClient
 from telethon.sessions import StringSession
-from telethon.tl.types import Message
+from telethon.tl.types import (
+    Message,
+    MessageMediaDocument,
+    MessageMediaPhoto,
+)
 
 from db.storage import is_seen
-from parsers.models import Post
+from parsers.models import MediaItem, Post
 
 logger = logging.getLogger(__name__)
+
+MEDIA_DIR = Path("data/media")
 
 _client: TelegramClient | None = None
 
@@ -22,6 +31,38 @@ def get_client(api_id: int, api_hash: str, session_string: str) -> TelegramClien
             api_hash,
         )
     return _client
+
+
+async def _download_media(client: TelegramClient, message: Message) -> list[MediaItem]:
+    media_items = []
+    if not message.media:
+        return media_items
+
+    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+
+    if isinstance(message.media, MessageMediaPhoto):
+        filename = f"{uuid.uuid4().hex}.jpg"
+        filepath = MEDIA_DIR / filename
+        await client.download_media(message.media, file=str(filepath))
+        media_items.append(MediaItem(type="photo", file_path=str(filepath)))
+
+    elif isinstance(message.media, MessageMediaDocument):
+        doc = message.media.document
+        if doc and doc.mime_type:
+            if doc.mime_type.startswith("video/"):
+                ext = doc.mime_type.split("/")[-1]
+                filename = f"{uuid.uuid4().hex}.{ext}"
+                filepath = MEDIA_DIR / filename
+                await client.download_media(message.media, file=str(filepath))
+                media_items.append(MediaItem(type="video", file_path=str(filepath)))
+            elif doc.mime_type.startswith("image/"):
+                ext = doc.mime_type.split("/")[-1]
+                filename = f"{uuid.uuid4().hex}.{ext}"
+                filepath = MEDIA_DIR / filename
+                await client.download_media(message.media, file=str(filepath))
+                media_items.append(MediaItem(type="photo", file_path=str(filepath)))
+
+    return media_items
 
 
 async def fetch_channel(
@@ -55,6 +96,8 @@ async def fetch_channel(
             title = text[:80].replace("\n", " ").strip()
             url = f"https://t.me/{username.lstrip('@')}/{message.id}"
 
+            media = await _download_media(client, message)
+
             posts.append(Post(
                 id=post_id,
                 title=title,
@@ -62,6 +105,7 @@ async def fetch_channel(
                 text=text[:1000],
                 source=source_name,
                 published_at=message.date.replace(tzinfo=timezone.utc) if message.date else datetime.now(timezone.utc),
+                media=media,
             ))
 
     except Exception as e:

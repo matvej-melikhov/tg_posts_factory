@@ -3,6 +3,7 @@ import logging
 
 import httpx
 
+from db.storage import get_recent_feedback
 from parsers.models import Post
 
 logger = logging.getLogger(__name__)
@@ -19,12 +20,28 @@ NER, генеративные модели, новости индустрии. �
 
 ПРИОРИТЕТ 3 (редко): Научные статьи — только если исследование действительно революционное
 и его можно объяснить простым языком. Обычные академические работы пропускай.
-
+{feedback_section}
 Верни ТОЛЬКО JSON-массив с ID выбранных постов в порядке от самого интересного к наименее
 интересному, без пояснений. Пример: ["id1", "id2", "id3"]
 
 Список постов:
 {posts_text}"""
+
+FEEDBACK_HEADER = """
+Ниже — обратная связь от автора канала по предыдущим постам.
+Учитывай эти предпочтения при отборе (выбирай похожие на liked, избегай похожих на disliked):
+{feedback_lines}
+"""
+
+
+def _format_feedback(feedback: list[dict]) -> str:
+    if not feedback:
+        return ""
+    lines = []
+    for fb in feedback:
+        icon = "👍" if fb["reaction"] == "like" else "👎"
+        lines.append(f"  {icon} [{fb['source']}] {fb['title']}")
+    return FEEDBACK_HEADER.format(feedback_lines="\n".join(lines))
 
 
 async def rank_posts(
@@ -42,7 +59,14 @@ async def rank_posts(
         for p in posts
     )
 
-    prompt = RANK_PROMPT.format(top_n=top_n, posts_text=posts_text)
+    feedback = await get_recent_feedback(limit=50)
+    feedback_section = _format_feedback(feedback)
+
+    prompt = RANK_PROMPT.format(
+        top_n=top_n,
+        posts_text=posts_text,
+        feedback_section=feedback_section,
+    )
 
     try:
         async with httpx.AsyncClient(timeout=120) as client:

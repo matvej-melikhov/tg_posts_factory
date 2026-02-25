@@ -114,7 +114,11 @@ async def run_pipeline(
             f'<a href="{post.url}">Источник</a>'
         )
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="📝 Полностью", callback_data=f"full:{post.id}")]
+            [
+                InlineKeyboardButton(text="📝 Полностью", callback_data=f"full:{post.id}"),
+                InlineKeyboardButton(text="👍", callback_data=f"like:{post.id}"),
+                InlineKeyboardButton(text="👎", callback_data=f"dislike:{post.id}"),
+            ]
         ])
         await bot.send_message(
             owner_chat_id,

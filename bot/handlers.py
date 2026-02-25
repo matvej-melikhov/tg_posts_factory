@@ -1,13 +1,21 @@
 import logging
+from pathlib import Path
 
 from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 
 from ai.generator import generate_preset
 from bot.sender import run_pipeline
 from bot.state import get_post, get_tg_client
 from config.settings import settings
+from db.storage import save_feedback
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -75,13 +83,38 @@ async def cmd_run(message: Message) -> None:
         _pipeline_running = False
 
 
+async def _send_media(callback: CallbackQuery, post) -> None:
+    """Send media (photos/videos) from the post along with the preset."""
+    media_items = post.media
+    if not media_items:
+        return
+
+    for item in media_items:
+        try:
+            if item.file_path and Path(item.file_path).exists():
+                file_data = Path(item.file_path).read_bytes()
+                filename = Path(item.file_path).name
+                input_file = BufferedInputFile(file_data, filename=filename)
+                if item.type == "photo":
+                    await callback.message.answer_photo(input_file)
+                elif item.type == "video":
+                    await callback.message.answer_video(input_file)
+            elif item.url:
+                if item.type == "photo":
+                    await callback.message.answer_photo(item.url)
+                elif item.type == "video":
+                    await callback.message.answer_video(item.url)
+        except Exception as e:
+            logger.warning(f"Failed to send media {item.type}: {e}")
+
+
 @router.callback_query(F.data.startswith("full:"))
 async def cb_full_preset(callback: CallbackQuery) -> None:
     if callback.from_user and callback.from_user.id != settings.owner_chat_id:
         await callback.answer("Нет доступа")
         return
 
-    post_id = callback.data[5:]  # strip "full:"
+    post_id = callback.data[5:]
     post = get_post(post_id)
 
     if not post:
@@ -89,6 +122,9 @@ async def cb_full_preset(callback: CallbackQuery) -> None:
         return
 
     await callback.answer("Генерирую полный пресет...")
+
+    # Save as like (full generation = interested)
+    await save_feedback(post.title, post.source, "like")
 
     try:
         preset = await generate_preset(
@@ -98,10 +134,101 @@ async def cb_full_preset(callback: CallbackQuery) -> None:
             model=settings.openrouter_model,
             base_url=settings.openrouter_base_url,
         )
-        await callback.message.answer(
+
+        # Edit the summary message with full preset + rephrase button
+        rephrase_kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔄 Перефразировать", callback_data=f"reph:{post_id}")]
+        ])
+        await callback.message.edit_text(
             preset,
+            reply_markup=rephrase_kb,
             disable_web_page_preview=True,
         )
+
+        # Send media from original post
+        await _send_media(callback, post)
+
     except Exception as e:
         logger.exception("Full preset generation error")
         await callback.message.answer(f"Ошибка генерации: {e}")
+
+
+@router.callback_query(F.data.startswith("reph:"))
+async def cb_rephrase(callback: CallbackQuery) -> None:
+    if callback.from_user and callback.from_user.id != settings.owner_chat_id:
+        await callback.answer("Нет доступа")
+        return
+
+    post_id = callback.data[5:]
+    post = get_post(post_id)
+
+    if not post:
+        await callback.answer("Пост не найден")
+        return
+
+    await callback.answer("Перефразирую...")
+
+    try:
+        preset = await generate_preset(
+            post=post,
+            references_path=settings.references_path,
+            api_key=settings.openrouter_api_key,
+            model=settings.openrouter_model,
+            base_url=settings.openrouter_base_url,
+        )
+
+        rephrase_kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔄 Перефразировать", callback_data=f"reph:{post_id}")]
+        ])
+        await callback.message.edit_text(
+            preset,
+            reply_markup=rephrase_kb,
+            disable_web_page_preview=True,
+        )
+
+    except Exception as e:
+        logger.exception("Rephrase error")
+        await callback.message.answer(f"Ошибка: {e}")
+
+
+@router.callback_query(F.data.startswith("like:"))
+async def cb_like(callback: CallbackQuery) -> None:
+    if callback.from_user and callback.from_user.id != settings.owner_chat_id:
+        await callback.answer("Нет доступа")
+        return
+
+    post_id = callback.data[5:]
+    post = get_post(post_id)
+
+    if not post:
+        await callback.answer("Пост не найден")
+        return
+
+    await save_feedback(post.title, post.source, "like")
+
+    # Remove buttons from summary
+    await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.answer("👍 Отмечено")
+
+
+@router.callback_query(F.data.startswith("dislike:"))
+async def cb_dislike(callback: CallbackQuery) -> None:
+    if callback.from_user and callback.from_user.id != settings.owner_chat_id:
+        await callback.answer("Нет доступа")
+        return
+
+    post_id = callback.data[8:]
+    post = get_post(post_id)
+
+    if not post:
+        await callback.answer("Пост не найден")
+        return
+
+    await save_feedback(post.title, post.source, "dislike")
+
+    # Delete the summary message
+    try:
+        await callback.message.delete()
+    except Exception:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.answer("👎 Удалено из выдачи")
