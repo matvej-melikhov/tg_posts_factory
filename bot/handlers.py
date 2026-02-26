@@ -206,8 +206,13 @@ async def cb_like(callback: CallbackQuery) -> None:
 
     await save_feedback(post.title, post.source, "like")
 
-    # Remove buttons from summary
-    await callback.message.edit_reply_markup(reply_markup=None)
+    # Add 👍 to the message text and remove buttons
+    current_text = callback.message.text or callback.message.html_text or ""
+    await callback.message.edit_text(
+        current_text + "\n\n👍",
+        reply_markup=None,
+        disable_web_page_preview=True,
+    )
     await callback.answer("👍 Отмечено")
 
 
@@ -226,9 +231,14 @@ async def cb_dislike(callback: CallbackQuery) -> None:
 
     await save_feedback(post.title, post.source, "dislike")
 
-    # Delete the summary message
+    # Mark with 👎 and remove buttons, then delete
     try:
-        await callback.message.delete()
+        current_text = callback.message.text or callback.message.html_text or ""
+        await callback.message.edit_text(
+            current_text + "\n\n👎",
+            reply_markup=None,
+            disable_web_page_preview=True,
+        )
     except Exception:
-        await callback.message.edit_reply_markup(reply_markup=None)
-    await callback.answer("👎 Удалено из выдачи")
+        pass
+    await callback.answer("👎 Отмечено")

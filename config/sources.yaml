@@ -3,29 +3,29 @@
 
 rss:
   # Новостные сайты и блоги
-  - name: "Hugging Face Blog"
-    url: "https://huggingface.co/blog/feed.xml"
+  # - name: "Hugging Face Blog"
+  #   url: "https://huggingface.co/blog/feed.xml"
 
-  - name: "ArXiv CS.AI"
-    url: "https://arxiv.org/rss/cs.AI"
+  # - name: "ArXiv CS.AI"
+  #   url: "https://arxiv.org/rss/cs.AI"
 
-  - name: "ArXiv CS.LG"
-    url: "https://arxiv.org/rss/cs.LG"
+  # - name: "ArXiv CS.LG"
+  #   url: "https://arxiv.org/rss/cs.LG"
 
-  - name: "Google AI Blog"
-    url: "https://blog.google/technology/ai/rss/"
+  # - name: "Google AI Blog"
+  #   url: "https://blog.google/technology/ai/rss/"
 
-  - name: "OpenAI Blog"
-    url: "https://openai.com/blog/rss.xml"
+  # - name: "OpenAI Blog"
+  #   url: "https://openai.com/blog/rss.xml"
 
-  - name: "The Gradient"
-    url: "https://thegradient.pub/rss/"
+  # - name: "The Gradient"
+  #   url: "https://thegradient.pub/rss/"
 
-  - name: "Towards Data Science"
-    url: "https://towardsdatascience.com/feed"
+  # - name: "Towards Data Science"
+  #   url: "https://towardsdatascience.com/feed"
 
-  - name: "MIT Technology Review AI"
-    url: "https://www.technologyreview.com/topic/artificial-intelligence/feed/"
+  # - name: "MIT Technology Review AI"
+  #   url: "https://www.technologyreview.com/topic/artificial-intelligence/feed/"
 
 nitter:
   # Аккаунты в X/Twitter (через Nitter RSS)
@@ -43,8 +43,11 @@ nitter:
     username: "rasbt"
 
 telegram:
-  # Telegram-каналы (username без @)
-  # Пример:
-  # - name: "ML News"
-  #   username: "ml_news_channel"
-  []
+  - name: "Data Secrets | Карьера"
+    username: "data_secrets_career"
+
+  - name: "Dealer.AI"
+    username: "dealerAI"
+
+  - name: "AI и точка."
+    username: "ai4telegram"
