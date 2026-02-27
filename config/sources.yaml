@@ -2,52 +2,49 @@
 # Добавляйте/удаляйте источники в каждой секции
 
 rss:
-  # Новостные сайты и блоги
-  # - name: "Hugging Face Blog"
-  #   url: "https://huggingface.co/blog/feed.xml"
-
-  # - name: "ArXiv CS.AI"
-  #   url: "https://arxiv.org/rss/cs.AI"
-
-  # - name: "ArXiv CS.LG"
-  #   url: "https://arxiv.org/rss/cs.LG"
-
-  # - name: "Google AI Blog"
-  #   url: "https://blog.google/technology/ai/rss/"
-
-  # - name: "OpenAI Blog"
-  #   url: "https://openai.com/blog/rss.xml"
-
-  # - name: "The Gradient"
-  #   url: "https://thegradient.pub/rss/"
-
-  # - name: "Towards Data Science"
-  #   url: "https://towardsdatascience.com/feed"
-
-  # - name: "MIT Technology Review AI"
-  #   url: "https://www.technologyreview.com/topic/artificial-intelligence/feed/"
-
-nitter:
-  # Аккаунты в X/Twitter (через Nitter RSS)
-  # Формат: username из Twitter
+  # Блоги авторов
   - name: "Andrej Karpathy"
-    username: "karpathy"
+    url: "https://karpathy.github.io/feed.xml"
 
-  - name: "Yann LeCun"
-    username: "ylecun"
-
-  - name: "Jim Fan"
-    username: "drjimfan"
+  - name: "Karpathy (Bear Blog)"
+    url: "https://karpathy.bearblog.dev/feed/?type=rss"
 
   - name: "Sebastian Raschka"
-    username: "rasbt"
+    url: "https://sebastianraschka.com/rss_feed.xml"
+
+  - name: "Ahead of AI (Raschka)"
+    url: "https://magazine.sebastianraschka.com/feed"
+
+  - name: "Lilian Weng (Lil'Log)"
+    url: "https://lilianweng.github.io/index.xml"
+
+  - name: "Simon Willison"
+    url: "https://simonwillison.net/atom/everything/"
+
+  # Компании и платформы
+  - name: "Hugging Face Blog"
+    url: "https://huggingface.co/blog/feed.xml"
+
+  - name: "OpenAI Blog"
+    url: "https://openai.com/blog/rss.xml"
+
+  - name: "Google AI Blog"
+    url: "https://blog.google/technology/ai/rss/"
+
+nitter:
+  # Nitter-зеркала массово закрыты (февраль 2026).
+  # Раскомментируйте, если появятся рабочие зеркала.
+  # - name: "Yann LeCun"
+  #   username: "ylecun"
+  # - name: "Jim Fan"
+  #   username: "drjimfan"
 
 telegram:
-  - name: "Data Secrets | Карьера"
-    username: "data_secrets_career"
+  # - name: "Data Secrets | Карьера"
+  #   username: "data_secrets_career"
 
-  - name: "Dealer.AI"
-    username: "dealerAI"
+  # - name: "Dealer.AI"
+  #   username: "dealerAI"
 
-  - name: "AI и точка."
-    username: "ai4telegram"
+  # - name: "AI и точка."
+  #   username: "ai4telegram"
