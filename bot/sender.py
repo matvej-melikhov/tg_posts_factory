@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from typing import TYPE_CHECKING
 
 import yaml
@@ -9,6 +10,7 @@ from ai.generator import generate_summaries
 from ai.ranker import rank_posts
 from bot.state import clear_posts, store_post
 from db.storage import mark_seen_batch
+from parsers.models import Post
 from parsers.nitter import fetch_nitter
 from parsers.rss import fetch_rss
 
@@ -65,6 +67,62 @@ def compute_top_n(total: int, percent: int, min_n: int, max_n: int) -> int:
     return max(min_n, min(max_n, n))
 
 
+_STOP_WORDS = {
+    "и", "в", "на", "с", "по", "для", "что", "как", "это", "от", "из", "не",
+    "но", "а", "о", "к", "до", "за", "при", "уже", "все", "так", "или", "ни",
+    "бы", "же", "вы", "мы", "он", "она", "они", "его", "её", "их", "то", "ещё",
+    "the", "a", "an", "in", "on", "of", "for", "to", "and", "is", "are", "with",
+    "that", "this", "it", "by", "from", "at", "as", "be", "was", "has", "have",
+}
+
+
+def _text_words(text: str) -> set[str]:
+    """Extract significant words from text for comparison."""
+    words = set(re.findall(r"[a-zA-Zа-яА-ЯёЁ]{3,}", text.lower()))
+    return words - _STOP_WORDS
+
+
+def _similarity(a: set[str], b: set[str]) -> float:
+    """Jaccard similarity between two word sets."""
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
+def deduplicate_posts(posts: list[Post], threshold: float = 0.45) -> list[Post]:
+    """Remove duplicate posts. Keeps the one with longer text from each group."""
+    if not posts:
+        return posts
+
+    word_sets = [_text_words(p.title + " " + p.text[:300]) for p in posts]
+    removed: set[int] = set()
+    unique: list[Post] = []
+
+    for i, post in enumerate(posts):
+        if i in removed:
+            continue
+
+        # Find all duplicates of this post
+        best_idx = i
+        for j in range(i + 1, len(posts)):
+            if j in removed:
+                continue
+            if _similarity(word_sets[i], word_sets[j]) >= threshold:
+                # Keep the one with more text
+                if len(posts[j].text) > len(posts[best_idx].text):
+                    removed.add(best_idx)
+                    best_idx = j
+                else:
+                    removed.add(j)
+
+        unique.append(posts[best_idx])
+
+    if len(unique) < len(posts):
+        logger.info(f"Dedup: {len(posts)} -> {len(unique)} posts ({len(posts) - len(unique)} duplicates removed)")
+
+    return unique
+
+
 async def run_pipeline(
     bot: "Bot",
     owner_chat_id: int,
@@ -86,6 +144,9 @@ async def run_pipeline(
         return 0
 
     logger.info(f"Collected {len(all_posts)} new posts total")
+
+    # Remove cross-source duplicates before ranking
+    all_posts = deduplicate_posts(all_posts)
 
     top_n = compute_top_n(len(all_posts), top_percent, top_min, top_max)
     top_posts = await rank_posts(all_posts, top_n, api_key, model, base_url)
