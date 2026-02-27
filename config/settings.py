@@ -21,7 +21,7 @@ class Settings(BaseSettings):
 
     # Pipeline settings
     schedule_hours: int = Field(default=6)
-    top_posts_percent: int = Field(default=20)
+    top_posts_percent: int = Field(default=50)
     top_posts_min: int = Field(default=10)
     top_posts_max: int = Field(default=50)
     posts_lookback_hours: int = Field(default=24)
