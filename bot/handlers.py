@@ -8,6 +8,8 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InputMediaPhoto,
+    InputMediaVideo,
     Message,
 )
 
@@ -83,29 +85,107 @@ async def cmd_run(message: Message) -> None:
         _pipeline_running = False
 
 
-async def _send_media(callback: CallbackQuery, post) -> None:
-    """Send media (photos/videos) from the post along with the preset."""
+def _resolve_media_input(item):
+    """Return (input_file_or_url, type) for a media item."""
+    if item.file_path and Path(item.file_path).exists():
+        file_data = Path(item.file_path).read_bytes()
+        return BufferedInputFile(file_data, filename=Path(item.file_path).name)
+    elif item.url:
+        return item.url
+    return None
+
+
+async def _send_preset_with_media(
+    callback: CallbackQuery,
+    post,
+    preset: str,
+    reply_markup: InlineKeyboardMarkup | None,
+) -> None:
+    """Send preset with media in one message when possible, or as text + media group."""
     media_items = post.media
     if not media_items:
+        # No media — just edit text in place
+        await callback.message.edit_text(
+            preset,
+            reply_markup=reply_markup,
+            disable_web_page_preview=True,
+        )
         return
 
-    for item in media_items:
+    # Delete old summary message — we'll send a new one with media
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
+
+    CAPTION_LIMIT = 1024
+
+    # Single media item — send photo/video with caption
+    if len(media_items) == 1:
+        item = media_items[0]
+        media_input = _resolve_media_input(item)
+        if not media_input:
+            # Fallback to text-only
+            await callback.message.answer(
+                preset, reply_markup=reply_markup, disable_web_page_preview=True
+            )
+            return
+
+        caption = preset if len(preset) <= CAPTION_LIMIT else None
         try:
-            if item.file_path and Path(item.file_path).exists():
-                file_data = Path(item.file_path).read_bytes()
-                filename = Path(item.file_path).name
-                input_file = BufferedInputFile(file_data, filename=filename)
-                if item.type == "photo":
-                    await callback.message.answer_photo(input_file)
-                elif item.type == "video":
-                    await callback.message.answer_video(input_file)
-            elif item.url:
-                if item.type == "photo":
-                    await callback.message.answer_photo(item.url)
-                elif item.type == "video":
-                    await callback.message.answer_video(item.url)
+            if item.type == "photo":
+                sent = await callback.message.answer_photo(
+                    media_input, caption=caption, reply_markup=reply_markup if caption else None,
+                    disable_web_page_preview=True,
+                )
+            else:
+                sent = await callback.message.answer_video(
+                    media_input, caption=caption, reply_markup=reply_markup if caption else None,
+                    disable_web_page_preview=True,
+                )
         except Exception as e:
-            logger.warning(f"Failed to send media {item.type}: {e}")
+            logger.warning(f"Failed to send media with caption: {e}")
+            sent = None
+
+        # If caption didn't fit or media failed — send text separately
+        if caption is None or sent is None:
+            await callback.message.answer(
+                preset, reply_markup=reply_markup, disable_web_page_preview=True
+            )
+        return
+
+    # Multiple media items — use media group
+    media_group = []
+    for i, item in enumerate(media_items):
+        media_input = _resolve_media_input(item)
+        if not media_input:
+            continue
+        cap = preset if i == 0 and len(preset) <= CAPTION_LIMIT else None
+        if item.type == "photo":
+            media_group.append(InputMediaPhoto(media=media_input, caption=cap))
+        else:
+            media_group.append(InputMediaVideo(media=media_input, caption=cap))
+
+    caption_attached = media_group and media_group[0].caption is not None
+
+    if media_group:
+        try:
+            await callback.message.answer_media_group(media_group)
+        except Exception as e:
+            logger.warning(f"Failed to send media group: {e}")
+            caption_attached = False
+
+    # Send text + button separately if caption didn't fit or media group failed
+    if not caption_attached:
+        await callback.message.answer(
+            preset, reply_markup=reply_markup, disable_web_page_preview=True
+        )
+    else:
+        # Caption was on media group, but buttons can't be on media groups — send button separately
+        if reply_markup:
+            await callback.message.answer(
+                "⬆️", reply_markup=reply_markup
+            )
 
 
 @router.callback_query(F.data.startswith("full:"))
@@ -135,18 +215,10 @@ async def cb_full_preset(callback: CallbackQuery) -> None:
             base_url=settings.openrouter_base_url,
         )
 
-        # Edit the summary message with full preset + rephrase button
         rephrase_kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🔄 Перефразировать", callback_data=f"reph:{post_id}")]
         ])
-        await callback.message.edit_text(
-            preset,
-            reply_markup=rephrase_kb,
-            disable_web_page_preview=True,
-        )
-
-        # Send media from original post
-        await _send_media(callback, post)
+        await _send_preset_with_media(callback, post, preset, rephrase_kb)
 
     except Exception as e:
         logger.exception("Full preset generation error")
@@ -180,11 +252,27 @@ async def cb_rephrase(callback: CallbackQuery) -> None:
         rephrase_kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🔄 Перефразировать", callback_data=f"reph:{post_id}")]
         ])
-        await callback.message.edit_text(
-            preset,
-            reply_markup=rephrase_kb,
-            disable_web_page_preview=True,
-        )
+
+        # Message might be photo (with caption) or text — handle both
+        if callback.message.photo or callback.message.video:
+            caption = preset if len(preset) <= 1024 else None
+            try:
+                await callback.message.edit_caption(
+                    caption=caption,
+                    reply_markup=rephrase_kb,
+                )
+            except Exception:
+                pass
+            if caption is None:
+                await callback.message.answer(
+                    preset, reply_markup=rephrase_kb, disable_web_page_preview=True
+                )
+        else:
+            await callback.message.edit_text(
+                preset,
+                reply_markup=rephrase_kb,
+                disable_web_page_preview=True,
+            )
 
     except Exception as e:
         logger.exception("Rephrase error")
