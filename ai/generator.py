@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from pathlib import Path
 
 import httpx
@@ -7,6 +8,60 @@ import httpx
 from parsers.models import Post
 
 logger = logging.getLogger(__name__)
+
+# Tags allowed by Telegram Bot API HTML parse mode
+_ALLOWED_TAGS = {"b", "strong", "i", "em", "u", "ins", "s", "strike", "del",
+                 "span", "tg-spoiler", "a", "tg-emoji", "code", "pre", "blockquote"}
+
+
+def _sanitize_html(text: str) -> str:
+    """Fix broken HTML so Telegram can parse it.
+
+    - Remove tags not allowed by Telegram
+    - Close unclosed tags
+    - Remove orphan closing tags
+    """
+    # Find all tags in text
+    tag_pattern = re.compile(r'<(/?)(\w[\w-]*)((?:\s+[^>]*)?)(/?)>')
+    result = []
+    open_stack: list[str] = []
+    last_end = 0
+
+    for m in tag_pattern.finditer(text):
+        result.append(text[last_end:m.start()])
+        last_end = m.end()
+
+        is_closing = m.group(1) == "/"
+        tag_name = m.group(2).lower()
+        attrs = m.group(3)
+        self_closing = m.group(4) == "/"
+
+        if tag_name not in _ALLOWED_TAGS:
+            # Strip disallowed tag entirely
+            continue
+
+        if self_closing:
+            result.append(m.group(0))
+        elif is_closing:
+            if tag_name in open_stack:
+                # Close everything up to and including this tag
+                while open_stack and open_stack[-1] != tag_name:
+                    result.append(f"</{open_stack.pop()}>")
+                if open_stack:
+                    open_stack.pop()
+                result.append(f"</{tag_name}>")
+            # else: orphan closing tag — skip it
+        else:
+            open_stack.append(tag_name)
+            result.append(f"<{tag_name}{attrs}>")
+
+    result.append(text[last_end:])
+
+    # Close any remaining open tags
+    while open_stack:
+        result.append(f"</{open_stack.pop()}>")
+
+    return "".join(result)
 
 SUMMARY_PROMPT = """Тебе дан список постов/новостей. Для каждого поста напиши краткое саммари
 в 1-2 предложения на русском языке. Саммари должно передать суть поста и заинтересовать читателя.
@@ -128,7 +183,8 @@ async def generate_preset(
     )
 
     try:
-        return await _call_llm(prompt, api_key, model, base_url, temperature=0.7)
+        raw = await _call_llm(prompt, api_key, model, base_url, temperature=0.7)
+        return _sanitize_html(raw)
     except Exception as e:
         logger.error(f"Generator error for [{post.title}]: {e}")
         return f'📌 {post.title}\n\n{post.text[:300]}...\n\n<a href="{post.url}">Источник</a>'
