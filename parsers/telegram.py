@@ -79,12 +79,26 @@ async def fetch_channel(
         if not client.is_connected():
             await client.connect()
 
+        # Collect all messages first, then group albums by grouped_id
+        raw_messages: list[Message] = []
         async for message in client.iter_messages(username, limit=limit):
             if not isinstance(message, Message):
                 continue
             if message.date and message.date.replace(tzinfo=timezone.utc) < cutoff:
                 break
+            raw_messages.append(message)
 
+        # Group album messages (same grouped_id) together
+        albums: dict[int, list[Message]] = {}
+        standalone: list[Message] = []
+        for msg in raw_messages:
+            if msg.grouped_id:
+                albums.setdefault(msg.grouped_id, []).append(msg)
+            else:
+                standalone.append(msg)
+
+        # Process standalone messages
+        for message in standalone:
             post_id = f"{username}_{message.id}"
             if await is_seen(post_id):
                 continue
@@ -95,7 +109,6 @@ async def fetch_channel(
 
             title = text[:80].replace("\n", " ").strip()
             url = f"https://t.me/{username.lstrip('@')}/{message.id}"
-
             media = await _download_media(client, message)
 
             posts.append(Post(
@@ -106,6 +119,38 @@ async def fetch_channel(
                 source=source_name,
                 published_at=message.date.replace(tzinfo=timezone.utc) if message.date else datetime.now(timezone.utc),
                 media=media,
+            ))
+
+        # Process albums — merge into one post with all media
+        for group_id, group_msgs in albums.items():
+            group_msgs.sort(key=lambda m: m.id)
+            # Use the first message with text as the main one, or first overall
+            main_msg = next((m for m in group_msgs if m.text and m.text.strip()), group_msgs[0])
+            post_id = f"{username}_{main_msg.id}"
+            if await is_seen(post_id):
+                continue
+
+            text = main_msg.text or ""
+            if not text.strip():
+                # Album with no text at all — skip
+                continue
+
+            title = text[:80].replace("\n", " ").strip()
+            url = f"https://t.me/{username.lstrip('@')}/{main_msg.id}"
+
+            # Download media from all messages in the album
+            all_media: list[MediaItem] = []
+            for msg in group_msgs:
+                all_media.extend(await _download_media(client, msg))
+
+            posts.append(Post(
+                id=post_id,
+                title=title,
+                url=url,
+                text=text[:1000],
+                source=source_name,
+                published_at=main_msg.date.replace(tzinfo=timezone.utc) if main_msg.date else datetime.now(timezone.utc),
+                media=all_media,
             ))
 
     except Exception as e:
