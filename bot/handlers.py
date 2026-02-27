@@ -101,10 +101,11 @@ async def _send_preset_with_media(
     preset: str,
     reply_markup: InlineKeyboardMarkup | None,
 ) -> None:
-    """Send preset with media in one message when possible, or as text + media group."""
+    """Send preset with media. Short text goes as photo caption, long text edits in place."""
     media_items = post.media
+    CAPTION_LIMIT = 1024
+
     if not media_items:
-        # No media — just edit text in place
         await callback.message.edit_text(
             preset,
             reply_markup=reply_markup,
@@ -112,80 +113,61 @@ async def _send_preset_with_media(
         )
         return
 
-    # Delete old summary message — we'll send a new one with media
-    try:
-        await callback.message.delete()
-    except Exception:
-        pass
+    fits_caption = len(preset) <= CAPTION_LIMIT
 
-    CAPTION_LIMIT = 1024
+    if fits_caption:
+        # Text fits in caption — delete old msg, send photo+caption in one message
+        try:
+            await callback.message.delete()
+        except Exception:
+            pass
 
-    # Single media item — send photo/video with caption
-    if len(media_items) == 1:
-        item = media_items[0]
-        media_input = _resolve_media_input(item)
-        if not media_input:
-            # Fallback to text-only
-            await callback.message.answer(
-                preset, reply_markup=reply_markup, disable_web_page_preview=True
-            )
+        if len(media_items) == 1:
+            item = media_items[0]
+            media_input = _resolve_media_input(item)
+            if media_input:
+                send = callback.message.answer_photo if item.type == "photo" else callback.message.answer_video
+                await send(media_input, caption=preset, reply_markup=reply_markup)
+                return
+
+        # Multiple items — media group with caption on first
+        media_group = []
+        for i, item in enumerate(media_items):
+            media_input = _resolve_media_input(item)
+            if not media_input:
+                continue
+            cap = preset if i == 0 else None
+            cls = InputMediaPhoto if item.type == "photo" else InputMediaVideo
+            media_group.append(cls(media=media_input, caption=cap))
+
+        if media_group:
+            await callback.message.answer_media_group(media_group)
+            # Media groups don't support reply_markup — send button after
+            if reply_markup:
+                await callback.message.answer("⬆️", reply_markup=reply_markup)
             return
 
-        caption = preset if len(preset) <= CAPTION_LIMIT else None
-        try:
-            if item.type == "photo":
-                sent = await callback.message.answer_photo(
-                    media_input, caption=caption, reply_markup=reply_markup if caption else None,
-                    disable_web_page_preview=True,
-                )
-            else:
-                sent = await callback.message.answer_video(
-                    media_input, caption=caption, reply_markup=reply_markup if caption else None,
-                    disable_web_page_preview=True,
-                )
-        except Exception as e:
-            logger.warning(f"Failed to send media with caption: {e}")
-            sent = None
-
-        # If caption didn't fit or media failed — send text separately
-        if caption is None or sent is None:
-            await callback.message.answer(
-                preset, reply_markup=reply_markup, disable_web_page_preview=True
-            )
-        return
-
-    # Multiple media items — use media group
-    media_group = []
-    for i, item in enumerate(media_items):
-        media_input = _resolve_media_input(item)
-        if not media_input:
-            continue
-        cap = preset if i == 0 and len(preset) <= CAPTION_LIMIT else None
-        if item.type == "photo":
-            media_group.append(InputMediaPhoto(media=media_input, caption=cap))
-        else:
-            media_group.append(InputMediaVideo(media=media_input, caption=cap))
-
-    caption_attached = media_group and media_group[0].caption is not None
-
-    if media_group:
-        try:
-            await callback.message.answer_media_group(media_group)
-        except Exception as e:
-            logger.warning(f"Failed to send media group: {e}")
-            caption_attached = False
-
-    # Send text + button separately if caption didn't fit or media group failed
-    if not caption_attached:
+        # Fallback if all media failed to resolve
         await callback.message.answer(
             preset, reply_markup=reply_markup, disable_web_page_preview=True
         )
     else:
-        # Caption was on media group, but buttons can't be on media groups — send button separately
-        if reply_markup:
-            await callback.message.answer(
-                "⬆️", reply_markup=reply_markup
-            )
+        # Text too long for caption — edit text in place, then send media after
+        await callback.message.edit_text(
+            preset,
+            reply_markup=reply_markup,
+            disable_web_page_preview=True,
+        )
+        # Send media right after the preset text
+        for item in media_items:
+            media_input = _resolve_media_input(item)
+            if not media_input:
+                continue
+            try:
+                send = callback.message.answer_photo if item.type == "photo" else callback.message.answer_video
+                await send(media_input)
+            except Exception as e:
+                logger.warning(f"Failed to send media {item.type}: {e}")
 
 
 @router.callback_query(F.data.startswith("full:"))
@@ -253,20 +235,31 @@ async def cb_rephrase(callback: CallbackQuery) -> None:
             [InlineKeyboardButton(text="🔄 Перефразировать", callback_data=f"reph:{post_id}")]
         ])
 
-        # Message might be photo (with caption) or text — handle both
         if callback.message.photo or callback.message.video:
-            caption = preset if len(preset) <= 1024 else None
-            try:
+            # Current message is photo with caption — edit caption if fits
+            if len(preset) <= 1024:
                 await callback.message.edit_caption(
-                    caption=caption,
+                    caption=preset,
                     reply_markup=rephrase_kb,
                 )
-            except Exception:
-                pass
-            if caption is None:
+            else:
+                # Caption too short — delete photo msg, send as text + media after
+                try:
+                    await callback.message.delete()
+                except Exception:
+                    pass
                 await callback.message.answer(
                     preset, reply_markup=rephrase_kb, disable_web_page_preview=True
                 )
+                for item in post.media:
+                    media_input = _resolve_media_input(item)
+                    if not media_input:
+                        continue
+                    try:
+                        send = callback.message.answer_photo if item.type == "photo" else callback.message.answer_video
+                        await send(media_input)
+                    except Exception as e:
+                        logger.warning(f"Failed to send media {item.type}: {e}")
         else:
             await callback.message.edit_text(
                 preset,
