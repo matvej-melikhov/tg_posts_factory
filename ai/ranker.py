@@ -85,21 +85,29 @@ async def rank_posts(
     )
 
     try:
-        async with httpx.AsyncClient(timeout=120) as client:
-            response = await client.post(
-                f"{base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.3,
-                },
-            )
-            response.raise_for_status()
-            data = response.json()
+        data = None
+        for attempt in range(3):
+            try:
+                async with httpx.AsyncClient(timeout=120) as client:
+                    response = await client.post(
+                        f"{base_url}/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {api_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "model": model,
+                            "messages": [{"role": "user", "content": prompt}],
+                            "temperature": 0.3,
+                        },
+                    )
+                    response.raise_for_status()
+                    data = response.json()
+                    break
+            except (httpx.TransportError, httpx.HTTPStatusError) as e:
+                logger.warning(f"Ranker attempt {attempt + 1}/3 failed: {e}")
+                if attempt == 2:
+                    raise
 
         content = data["choices"][0]["message"]["content"].strip()
 

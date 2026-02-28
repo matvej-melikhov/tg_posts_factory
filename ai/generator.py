@@ -114,22 +114,28 @@ def load_references(path: str) -> str:
 
 
 async def _call_llm(prompt: str, api_key: str, model: str, base_url: str, temperature: float = 0.7, timeout: int = 120) -> str:
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        response = await client.post(
-            f"{base_url}/chat/completions",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": model,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": temperature,
-            },
-        )
-        response.raise_for_status()
-        data = response.json()
-    return data["choices"][0]["message"]["content"].strip()
+    for attempt in range(3):
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.post(
+                    f"{base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": model,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": temperature,
+                    },
+                )
+                response.raise_for_status()
+                data = response.json()
+            return data["choices"][0]["message"]["content"].strip()
+        except (httpx.TransportError, httpx.HTTPStatusError) as e:
+            logger.warning(f"LLM call attempt {attempt + 1}/3 failed: {e}")
+            if attempt == 2:
+                raise
 
 
 async def generate_summaries(
