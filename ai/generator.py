@@ -11,7 +11,9 @@ logger = logging.getLogger(__name__)
 
 # Tags allowed by Telegram Bot API HTML parse mode
 _ALLOWED_TAGS = {"b", "strong", "i", "em", "u", "ins", "s", "strike", "del",
-                 "span", "tg-spoiler", "a", "tg-emoji", "code", "pre", "blockquote"}
+                 "span", "tg-spoiler", "a", "tg-emoji", "code", "pre"}
+# Tags that may carry attributes (href, class, etc.)
+_TAGS_WITH_ATTRS = {"a", "span", "tg-emoji", "code"}
 
 
 def _sanitize_html(text: str) -> str:
@@ -53,7 +55,10 @@ def _sanitize_html(text: str) -> str:
             # else: orphan closing tag — skip it
         else:
             open_stack.append(tag_name)
-            result.append(f"<{tag_name}{attrs}>")
+            if tag_name in _TAGS_WITH_ATTRS:
+                result.append(f"<{tag_name}{attrs}>")
+            else:
+                result.append(f"<{tag_name}>")
 
     result.append(text[last_end:])
 
